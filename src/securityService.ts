@@ -1,5 +1,6 @@
 import * as cacache from "cacache";
 import { existsSync, readFileSync } from "fs";
+import dayjs from "dayjs";
 import YahooFinanceRecord from "./models/yahooFinanceRecord";
 import { YahooFinance, YahooFinanceService } from "./yahooFinanceService";
 import { mapReplacer, mapReviver } from "./helpers/dictionaryHelpers";
@@ -172,6 +173,36 @@ export class SecurityService {
         }
 
         return null;
+    }
+
+    /**
+     * Get the historical close price for a symbol at a given date.
+     *
+     * @param symbol The symbol to look up (e.g. "BTC-USD")
+     * @param date The date for the historical price
+     * @returns The close price at the given date, or null if not found
+     */
+    public async getHistoricalPrice(symbol: string, date: Date): Promise<number | null> {
+
+        const period1 = dayjs(date).format("YYYY-MM-DD");
+        const period2 = dayjs(date).add(1, "day").format("YYYY-MM-DD");
+
+        try {
+            const result = await this.yahooFinance.historical(symbol, {
+                period1: period1,
+                period2: period2,
+                interval: "1d"
+            });
+
+            if (result && result.length > 0 && result[0].close !== undefined) {
+                return result[0].close;
+            }
+
+            return null;
+        }
+        catch (err) {
+            return null;
+        }
     }
 
     /**

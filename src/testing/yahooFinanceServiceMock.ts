@@ -41,4 +41,10 @@ export default class YahooFinanceServiceMock implements YahooFinance {
 
         return null;
     }
+
+    /** @inheritdoc */
+    public async historical(_symbol: string, _queryOptionsOverrides?: any, _moduleOptions?: any): Promise<any> {
+
+        return [];
+    }
 }

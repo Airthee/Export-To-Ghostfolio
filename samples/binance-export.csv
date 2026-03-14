@@ -1,0 +1,6 @@
+User ID,Time (UTC),Account,Operation,Coin,Change,Remark
+39333283,2021-12-22 17:10:32,Spot,Deposit,BTC,1,
+39333283,2021-12-22 17:42:26,Spot,Binance Convert,NEAR,2.67,
+39333283,2021-12-22 17:42:26,Spot,Binance Convert,BUSD,-30,
+39333283,2021-12-22 18:00:00,Spot,Simple Earn Flexible Interest,BTC,0.001,Binance Earn
+39333283,2021-12-22 17:00:00,Spot,Simple Earn Flexible Subscription,BTC,-0.001,Binance Earn

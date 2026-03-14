@@ -5,11 +5,12 @@
 
 [![Docker Pulls](https://img.shields.io/docker/pulls/dickwolff/export-to-ghostfolio?style=for-the-badge)](https://hub.docker.com/r/dickwolff/export-to-ghostfolio) &nbsp; ![Stars](https://img.shields.io/github/stars/dickwolff/export-to-ghostfolio?style=for-the-badge) &nbsp; [![Quality Gate Status](https://img.shields.io/sonar/quality_gate/dickwolff_Export-To-Ghostfolio.svg?server=https%3A%2F%2Fsonarcloud.io&style=for-the-badge)](https://sonarcloud.io/dashboard?id=dickwolff_Export-To-Ghostfolio) &nbsp; ![Code Coverage](https://img.shields.io/endpoint?url=https://gist.githubusercontent.com/dickwolff/dd5dc24ffa62de59b3d836f856f48a10/raw/cov.json) 
 
-This tool allows you to convert CSV transaction exports to an import file that can be read by [Ghostfolio](https://github.com/ghostfolio/ghostfolio/). Currently there is support for 26 brokers:
+This tool allows you to convert CSV transaction exports to an import file that can be read by [Ghostfolio](https://github.com/ghostfolio/ghostfolio/). Currently there is support for 27 brokers:
 
 ![Overview of converters](./assets/social.png)
 
 - [Avanza](https://avanza.se)
+- [Binance](https://binance.com)
 - [Bitvavo](https://bitvavo.com)
 - [BUX](https://bux.com)
 - [Coinbase](https://coinbase.com)
@@ -48,6 +49,10 @@ See the transaction export instructions for each of the supported brokers below.
 ### Avanza
 
 Login to your Avanza account and click "Min ekonomi". Select the ["Transaktioner tab"](https://www.avanza.se/min-ekonomi/transaktioner.html), then select the desired export timeframe. Finally, click "Exportera transaktioner" to download the CSV file.
+
+### Binance
+
+Export your transaction history from Binance as a **.xlsx** file (Excel). In Binance, go to your transaction history and use the export option to download the file. The converter expects the following columns: **User ID** (A), **Time (UTC)** (B), **Account** (C), **Operation** (D), **Coin** (E), **Change** (F), **Remark** (G). You can also use a CSV file with the same columns (comma-separated, first row = headers). Supported operations: conversions (same-time pairs), interest (operations containing "earn" or "reward"). Deposit, Withdraw and subscription/redemption are ignored.
 
 ### Bitvavo
 
@@ -289,6 +294,7 @@ You can now run `npm run start [exporttype]`. See the table with run commands be
 | Exporter      | Run command                         |
 | ------------- | ----------------------------------- |
 | Avanza        | `run start avanza`                  |
+| Binance       | `run start binance`                 |
 | Bitvavo       | `run start bitvavo` (or `bv`)       |
 | BUX           | `run start bux`                     |
 | Coinbase      | `run start coinbase` (or `cb`)      |
