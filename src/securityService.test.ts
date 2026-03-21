@@ -544,14 +544,24 @@ describe("securityService", () => {
 
     describe("loadCache()", () => {
 
+        const loadCachePath = "/var/tmp/e2g-cache-loadtest";
+
         beforeEach(async () => {
-            await cacache.rm("/var/tmp/e2g-cache-unittest", "isinSymbolCache");
-            await cacache.rm("/var/tmp/e2g-cache-unittest", "symbolCache");
+            process.env.E2G_CACHE_FOLDER = loadCachePath;
+            jest.resetModules();
+            await cacache.rm(loadCachePath, "isinSymbolCache");
+            await cacache.rm(loadCachePath, "symbolCache");
+            await cacache.rm(loadCachePath, "historicalPriceCache");
+        });
+
+        afterEach(() => {
+            delete process.env.E2G_CACHE_FOLDER;
         });
 
         it("having no initial cache, does not restore", async () => {
 
             // Arrange
+            const { SecurityService } = require("./securityService");
             const yahooFinanceMock = new YahooFinanceServiceMock();
             const sut = new SecurityService(yahooFinanceMock);
 
@@ -562,11 +572,13 @@ describe("securityService", () => {
             expect(cache[0]).toBe(0);
             expect(cache[1]).toBe(0);
             expect(cache[2]).toBe(0);
+            expect(cache[3]).toBe(0);
         });
 
         it("after retrieving a symbol for the first time, does restore it from cache a second time", async () => {
 
             // Arrange
+            const { SecurityService } = require("./securityService");
             const yahooFinanceMock = new YahooFinanceServiceMock();
             jest.spyOn(yahooFinanceMock, "search").mockResolvedValue({
                 quotes: [
@@ -592,6 +604,7 @@ describe("securityService", () => {
             expect(cache[0]).toBe(0);
             expect(cache[1]).toBe(0);
             expect(cache[2]).toBe(0);
+            expect(cache[3]).toBe(0);
 
             // Act II
             await sut.getSecurity("US0378331005", null, null, null);
@@ -601,6 +614,7 @@ describe("securityService", () => {
             expect(cache[0]).toBe(1);
             expect(cache[1]).toBe(1);
             expect(cache[2]).toBe(0);
+            expect(cache[3]).toBe(0);
         });
 
         it("restores ISIN overrides from file, if it was present", async () => {
@@ -634,6 +648,131 @@ describe("securityService", () => {
 
             // Cleanup
             process.env.ISIN_OVERRIDE_FILE = oldEnv;
+        });
+    });
+
+    describe("getHistoricalPrice()", () => {
+
+        afterEach(() => {
+            delete process.env.E2G_YAHOO_RATE_LIMIT_MS;
+        });
+
+        it("should return cached result on second call (cache hit)", async () => {
+
+            // Arrange
+            const yahooFinanceMock = new YahooFinanceServiceMock();
+            const historicalSpy = jest.spyOn(yahooFinanceMock, "historical").mockResolvedValue([{ close: 50000 }]);
+            const sut = new SecurityService(yahooFinanceMock);
+            process.env.E2G_YAHOO_RATE_LIMIT_MS = "0";
+            const date = new Date("2021-12-22");
+
+            // Act
+            const result1 = await sut.getHistoricalPrice("BTC-USD", date);
+            const result2 = await sut.getHistoricalPrice("BTC-USD", date);
+
+            // Assert
+            expect(result1).toBe(50000);
+            expect(result2).toBe(50000);
+            expect(historicalSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it("should call Yahoo Finance on cache miss", async () => {
+
+            // Arrange
+            const yahooFinanceMock = new YahooFinanceServiceMock();
+            const historicalSpy = jest.spyOn(yahooFinanceMock, "historical").mockResolvedValue([{ close: 3000 }]);
+            const sut = new SecurityService(yahooFinanceMock);
+            process.env.E2G_YAHOO_RATE_LIMIT_MS = "0";
+
+            // Act
+            const result = await sut.getHistoricalPrice("ETH-USD", new Date("2021-12-22"));
+
+            // Assert
+            expect(result).toBe(3000);
+            expect(historicalSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it("should log error when Yahoo Finance throws", async () => {
+
+            // Arrange
+            const yahooFinanceMock = new YahooFinanceServiceMock();
+            jest.spyOn(yahooFinanceMock, "historical").mockRejectedValue(new Error("Network failure"));
+            const sut = new SecurityService(yahooFinanceMock);
+            process.env.E2G_YAHOO_RATE_LIMIT_MS = "0";
+
+            const mockProgress = { log: jest.fn() };
+
+            // Act
+            const result = await sut.getHistoricalPrice("BTC-USD", new Date("2021-12-22"), mockProgress);
+
+            // Assert
+            expect(result).toBeNull();
+            expect(mockProgress.log).toHaveBeenCalledWith(expect.stringContaining("Network failure"));
+        });
+
+        it("should deduplicate concurrent requests for the same key", async () => {
+
+            // Arrange
+            const yahooFinanceMock = new YahooFinanceServiceMock();
+            const historicalSpy = jest.spyOn(yahooFinanceMock, "historical").mockResolvedValue([{ close: 50000 }]);
+            const sut = new SecurityService(yahooFinanceMock);
+            process.env.E2G_YAHOO_RATE_LIMIT_MS = "0";
+            const date = new Date("2021-12-22");
+
+            // Act — launch two concurrent calls without awaiting the first
+            const [result1, result2] = await Promise.all([
+                sut.getHistoricalPrice("BTC-USD", date),
+                sut.getHistoricalPrice("BTC-USD", date)
+            ]);
+
+            // Assert
+            expect(result1).toBe(50000);
+            expect(result2).toBe(50000);
+            expect(historicalSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it("should apply rate limiting between consecutive Yahoo Finance calls", async () => {
+
+            // Arrange
+            const yahooFinanceMock = new YahooFinanceServiceMock();
+            const callTimes: number[] = [];
+            jest.spyOn(yahooFinanceMock, "historical").mockImplementation(async () => {
+                callTimes.push(Date.now());
+                return [{ close: 100 }];
+            });
+            const sut = new SecurityService(yahooFinanceMock);
+            process.env.E2G_YAHOO_RATE_LIMIT_MS = "150";
+
+            // Act
+            await sut.getHistoricalPrice("BTC-USD", new Date("2021-12-22"));
+            await sut.getHistoricalPrice("ETH-USD", new Date("2021-12-22"));
+
+            // Assert
+            expect(callTimes.length).toBe(2);
+            const elapsed = callTimes[1] - callTimes[0];
+            expect(elapsed).toBeGreaterThanOrEqual(140); // allow small tolerance
+        });
+
+        it("should not apply rate limiting when E2G_YAHOO_RATE_LIMIT_MS=0", async () => {
+
+            // Arrange
+            const yahooFinanceMock = new YahooFinanceServiceMock();
+            const callTimes: number[] = [];
+            jest.spyOn(yahooFinanceMock, "historical").mockImplementation(async () => {
+                callTimes.push(Date.now());
+                return [{ close: 100 }];
+            });
+            const sut = new SecurityService(yahooFinanceMock);
+            process.env.E2G_YAHOO_RATE_LIMIT_MS = "0";
+
+            // Act
+            await sut.getHistoricalPrice("BTC-USD", new Date("2021-12-22"));
+            await sut.getHistoricalPrice("ETH-USD", new Date("2021-12-22"));
+
+            // Assert
+            expect(callTimes.length).toBe(2);
+            const elapsed = callTimes[1] - callTimes[0];
+            expect(elapsed).toBeLessThan(50);
         });
     });
 });

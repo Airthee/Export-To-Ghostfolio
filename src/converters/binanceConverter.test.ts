@@ -396,6 +396,202 @@ describe("binanceConverter", () => {
       }, () => { done.fail("Should not have an error!"); });
     });
 
+    it("should produce 2 activities (SELL + BUY) for stablecoin-to-stablecoin conversion", (done) => {
+
+      // Arrange
+      const securityService = new SecurityService(new YahooFinanceServiceMock());
+      const usdtSecurity: YahooFinanceRecord = {
+        symbol: "USDT-USD",
+        exchange: "Yahoo",
+        price: 1,
+        currency: "USD",
+        name: "USDT/USD"
+      };
+      const busdSecurity: YahooFinanceRecord = {
+        symbol: "BUSD-USD",
+        exchange: "Yahoo",
+        price: 1,
+        currency: "USD",
+        name: "BUSD/USD"
+      };
+      jest.spyOn(securityService, "getSecurity")
+        .mockImplementation(async (_isin, symbol) => {
+          if (symbol === "USDT-USD") return usdtSecurity;
+          if (symbol === "BUSD-USD") return busdSecurity;
+          return null;
+        });
+      jest.spyOn(securityService, "getHistoricalPrice")
+        .mockImplementation(async (symbol) => {
+          if (symbol === "USDT-USD") return 1.0;
+          if (symbol === "BUSD-USD") return 1.0;
+          return null;
+        });
+
+      sut = new BinanceConverter(securityService);
+      const csvConversion =
+        binanceCsvHeader +
+        "39333283,2021-12-22 17:42:26,Spot,Binance Convert,BUSD,100,\n" +
+        "39333283,2021-12-22 17:42:26,Spot,Binance Convert,USDT,-100,\n";
+
+      // Act
+      sut.processFileContents(csvConversion, (actualExport: GhostfolioExport) => {
+
+        // Assert
+        expect(actualExport).toBeTruthy();
+        expect(actualExport.activities.length).toBe(2);
+
+        const sellActivity = actualExport.activities[0];
+        expect(sellActivity.type).toBe(GhostfolioOrderType.sell);
+        expect(sellActivity.symbol).toBe("USDT-USD");
+        expect(sellActivity.quantity).toBe(100);
+        expect(sellActivity.unitPrice).toBe(1.0);
+
+        const buyActivity = actualExport.activities[1];
+        expect(buyActivity.type).toBe(GhostfolioOrderType.buy);
+        expect(buyActivity.symbol).toBe("BUSD-USD");
+        expect(buyActivity.quantity).toBe(100);
+        expect(buyActivity.unitPrice).toBe(1.0);
+        done();
+      }, () => { done.fail("Should not have an error!"); });
+    });
+
+    it("should produce 2 activities for crypto-to-stablecoin conversion (BTC->USDT)", (done) => {
+
+      // Arrange
+      const securityService = new SecurityService(new YahooFinanceServiceMock());
+      const btcSecurity: YahooFinanceRecord = {
+        symbol: "BTC-USD",
+        exchange: "Yahoo",
+        price: 50000,
+        currency: "USD",
+        name: "Bitcoin"
+      };
+      const usdtSecurity: YahooFinanceRecord = {
+        symbol: "USDT-USD",
+        exchange: "Yahoo",
+        price: 1,
+        currency: "USD",
+        name: "USDT/USD"
+      };
+      jest.spyOn(securityService, "getSecurity")
+        .mockImplementation(async (_isin, symbol) => {
+          if (symbol === "BTC-USD") return btcSecurity;
+          if (symbol === "USDT-USD") return usdtSecurity;
+          return null;
+        });
+      jest.spyOn(securityService, "getHistoricalPrice")
+        .mockImplementation(async (symbol) => {
+          if (symbol === "BTC-USD") return 50000;
+          if (symbol === "USDT-USD") return 1.0;
+          return null;
+        });
+
+      sut = new BinanceConverter(securityService);
+      const csvConversion =
+        binanceCsvHeader +
+        "39333283,2021-12-22 17:42:26,Spot,Binance Convert,USDT,50,\n" +
+        "39333283,2021-12-22 17:42:26,Spot,Binance Convert,BTC,-0.001,\n";
+
+      // Act
+      sut.processFileContents(csvConversion, (actualExport: GhostfolioExport) => {
+
+        // Assert
+        expect(actualExport).toBeTruthy();
+        expect(actualExport.activities.length).toBe(2);
+
+        const sellActivity = actualExport.activities[0];
+        expect(sellActivity.type).toBe(GhostfolioOrderType.sell);
+        expect(sellActivity.symbol).toBe("BTC-USD");
+        expect(sellActivity.unitPrice).toBe(50000);
+
+        const buyActivity = actualExport.activities[1];
+        expect(buyActivity.type).toBe(GhostfolioOrderType.buy);
+        expect(buyActivity.symbol).toBe("USDT-USD");
+        expect(buyActivity.unitPrice).toBe(1.0);
+        done();
+      }, () => { done.fail("Should not have an error!"); });
+    });
+
+    it("should call getHistoricalPrice for both sides of crypto-to-crypto conversion (BTC->ETH)", (done) => {
+
+      // Arrange
+      const securityService = new SecurityService(new YahooFinanceServiceMock());
+      const btcSecurity: YahooFinanceRecord = {
+        symbol: "BTC-USD",
+        exchange: "Yahoo",
+        price: 50000,
+        currency: "USD",
+        name: "Bitcoin"
+      };
+      const ethSecurity: YahooFinanceRecord = {
+        symbol: "ETH-USD",
+        exchange: "Yahoo",
+        price: 4000,
+        currency: "USD",
+        name: "Ethereum"
+      };
+      jest.spyOn(securityService, "getSecurity")
+        .mockImplementation(async (_isin, symbol) => {
+          if (symbol === "BTC-USD") return btcSecurity;
+          if (symbol === "ETH-USD") return ethSecurity;
+          return null;
+        });
+      const historicalPriceSpy = jest.spyOn(securityService, "getHistoricalPrice")
+        .mockImplementation(async (symbol) => {
+          if (symbol === "BTC-USD") return 50000;
+          if (symbol === "ETH-USD") return 4000;
+          return null;
+        });
+
+      sut = new BinanceConverter(securityService);
+      const csvConversion =
+        binanceCsvHeader +
+        "39333283,2021-12-22 17:42:26,Spot,Binance Convert,ETH,8,\n" +
+        "39333283,2021-12-22 17:42:26,Spot,Binance Convert,BTC,-0.5,\n";
+
+      // Act
+      sut.processFileContents(csvConversion, (actualExport: GhostfolioExport) => {
+
+        // Assert
+        expect(actualExport).toBeTruthy();
+        expect(actualExport.activities.length).toBe(2);
+        expect(historicalPriceSpy).toHaveBeenCalledWith("BTC-USD", expect.any(Date), expect.anything());
+        expect(historicalPriceSpy).toHaveBeenCalledWith("ETH-USD", expect.any(Date), expect.anything());
+        done();
+      }, () => { done.fail("Should not have an error!"); });
+    });
+
+    it("should pass progress to getHistoricalPrice for earn operations", (done) => {
+
+      // Arrange
+      const securityService = new SecurityService(new YahooFinanceServiceMock());
+      const mockSecurity: YahooFinanceRecord = {
+        symbol: "BTC-USD",
+        exchange: "Yahoo",
+        price: 50000,
+        currency: "USD",
+        name: "Bitcoin"
+      };
+      jest.spyOn(securityService, "getSecurity").mockResolvedValue(mockSecurity);
+      const historicalPriceSpy = jest.spyOn(securityService, "getHistoricalPrice").mockResolvedValue(48943.5);
+
+      sut = new BinanceConverter(securityService);
+      const csvInterest =
+        binanceCsvHeader +
+        "39333283,2021-12-22 18:00:00,Spot,Simple Earn Flexible Interest,BTC,0.001,Binance Earn\n";
+
+      // Act
+      sut.processFileContents(csvInterest, (actualExport: GhostfolioExport) => {
+
+        // Assert
+        expect(actualExport).toBeTruthy();
+        expect(actualExport.activities.length).toBe(1);
+        // Verify that progress was passed as the 3rd argument
+        expect(historicalPriceSpy).toHaveBeenCalledWith("BTC-USD", expect.any(Date), expect.anything());
+        done();
+      }, () => { done.fail("Should not have an error!"); });
+    });
+
     it("should skip conversion when historical price is not available", (done) => {
 
       // Arrange

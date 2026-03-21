@@ -143,6 +143,63 @@ export class BinanceConverter extends AbstractConverter {
     }
 
     /**
+     * Process a conversion pair (SELL + BUY) and return the two activities, or null if either side fails.
+     */
+    private async processConversion(pair: { pos: BinanceRecord; neg: BinanceRecord }, transactionDate: dayjs.Dayjs, formattedDate: string, idx: number): Promise<{ sell: any; buy: any } | null> {
+
+        // SELL: the coin that was spent (negative change)
+        const sellSymbol = `${pair.neg.coin}-USD`;
+        const sellSecurity = await this.findSecurityWithFallback(sellSymbol, `USD-${pair.neg.coin}`, idx);
+        if (!sellSecurity) return null;
+
+        const sellPrice = await this.securityService.getHistoricalPrice(sellSecurity.symbol, transactionDate.toDate(), this.progress);
+        if (sellPrice === null) {
+            this.progress.log(`[i] No historical price found for ${sellSecurity.symbol}! Please add this manually..\n`);
+            return null;
+        }
+
+        // BUY: the coin that was received (positive change)
+        const buySymbol = `${pair.pos.coin}-USD`;
+        const buySecurity = await this.findSecurityWithFallback(buySymbol, `USD-${pair.pos.coin}`, idx);
+        if (!buySecurity) return null;
+
+        const buyPrice = await this.securityService.getHistoricalPrice(buySecurity.symbol, transactionDate.toDate(), this.progress);
+        if (buyPrice === null) {
+            this.progress.log(`[i] No historical price found for ${buySecurity.symbol}! Please add this manually..\n`);
+            return null;
+        }
+
+        return {
+            sell: {
+                accountId: process.env.GHOSTFOLIO_ACCOUNT_ID,
+                comment: "",
+                fee: 0,
+                quantity: Math.abs(pair.neg.change),
+                type: GhostfolioOrderType.sell,
+                unitPrice: sellPrice,
+                currency: sellSecurity.currency,
+                dataSource: "YAHOO",
+                date: formattedDate,
+                symbol: sellSecurity.symbol,
+                tags: getTags()
+            },
+            buy: {
+                accountId: process.env.GHOSTFOLIO_ACCOUNT_ID,
+                comment: "",
+                fee: 0,
+                quantity: pair.pos.change,
+                type: GhostfolioOrderType.buy,
+                unitPrice: buyPrice,
+                currency: buySecurity.currency,
+                dataSource: "YAHOO",
+                date: formattedDate,
+                symbol: buySecurity.symbol,
+                tags: getTags()
+            }
+        };
+    }
+
+    /**
      * @inheritdoc
      */
     public processFileContents(input: string, successCallback: CallableFunction, errorCallback: CallableFunction): void {
@@ -199,60 +256,11 @@ export class BinanceConverter extends AbstractConverter {
                             const transactionDate = dayjs(record.timeUtc);
                             const formattedDate = transactionDate.format("YYYY-MM-DDTHH:mm:ssZ");
 
-                            // SELL: the coin that was spent (negative change)
-                            const sellSymbol = `${pair.neg.coin}-USD`;
-                            const sellSecurity = await this.findSecurityWithFallback(sellSymbol, `USD-${pair.neg.coin}`, idx);
-                            if (!sellSecurity) {
-                                bar1.increment();
-                                continue;
+                            const activities = await this.processConversion(pair, transactionDate, formattedDate, idx);
+                            if (activities) {
+                                result.activities.push(activities.sell);
+                                result.activities.push(activities.buy);
                             }
-                            const sellPrice = await this.securityService.getHistoricalPrice(sellSecurity.symbol, transactionDate.toDate());
-                            if (sellPrice === null) {
-                                this.progress.log(`[i] No historical price found for ${sellSecurity.symbol}! Please add this manually..\n`);
-                                bar1.increment();
-                                continue;
-                            }
-
-                            // BUY: the coin that was received (positive change)
-                            const buySymbol = `${pair.pos.coin}-USD`;
-                            const buySecurity = await this.findSecurityWithFallback(buySymbol, `USD-${pair.pos.coin}`, idx);
-                            if (!buySecurity) {
-                                bar1.increment();
-                                continue;
-                            }
-                            const buyPrice = await this.securityService.getHistoricalPrice(buySecurity.symbol, transactionDate.toDate());
-                            if (buyPrice === null) {
-                                this.progress.log(`[i] No historical price found for ${buySecurity.symbol}! Please add this manually..\n`);
-                                bar1.increment();
-                                continue;
-                            }
-
-                            result.activities.push({
-                                accountId: process.env.GHOSTFOLIO_ACCOUNT_ID,
-                                comment: "",
-                                fee: 0,
-                                quantity: Math.abs(pair.neg.change),
-                                type: GhostfolioOrderType.sell,
-                                unitPrice: sellPrice,
-                                currency: sellSecurity.currency,
-                                dataSource: "YAHOO",
-                                date: formattedDate,
-                                symbol: sellSecurity.symbol,
-                                tags: getTags()
-                            });
-                            result.activities.push({
-                                accountId: process.env.GHOSTFOLIO_ACCOUNT_ID,
-                                comment: "",
-                                fee: 0,
-                                quantity: pair.pos.change,
-                                type: GhostfolioOrderType.buy,
-                                unitPrice: buyPrice,
-                                currency: buySecurity.currency,
-                                dataSource: "YAHOO",
-                                date: formattedDate,
-                                symbol: buySecurity.symbol,
-                                tags: getTags()
-                            });
                         }
                         bar1.increment();
                         continue;
@@ -267,7 +275,7 @@ export class BinanceConverter extends AbstractConverter {
                             continue;
                         }
                         const transactionDate = dayjs(record.timeUtc);
-                        const historicalPrice = await this.securityService.getHistoricalPrice(security.symbol, transactionDate.toDate());
+                        const historicalPrice = await this.securityService.getHistoricalPrice(security.symbol, transactionDate.toDate(), this.progress);
                         if (historicalPrice === null) {
                             this.progress.log(`[i] No historical price found for ${security.symbol}! Please add this manually..\n`);
                             bar1.increment();

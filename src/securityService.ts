@@ -175,17 +175,61 @@ export class SecurityService {
         return null;
     }
 
+    // Historical price cache: "SYMBOL:YYYYMMDD" -> price
+    private historicalPriceCache: Map<string, number> = new Map<string, number>();
+
+    // In-flight deduplication for concurrent getHistoricalPrice calls
+    private inFlightRequests: Map<string, Promise<number | null>> = new Map<string, Promise<number | null>>();
+
+    // Rate limiting for Yahoo Finance requests
+    private lastYahooRequestTime: number = 0;
+
     /**
      * Get the historical close price for a symbol at a given date.
      *
      * @param symbol The symbol to look up (e.g. "BTC-USD")
      * @param date The date for the historical price
+     * @param progress The progress bar instance, for logging (optional)
      * @returns The close price at the given date, or null if not found
      */
-    public async getHistoricalPrice(symbol: string, date: Date): Promise<number | null> {
+    public async getHistoricalPrice(symbol: string, date: Date, progress?: any): Promise<number | null> {
+
+        const cacheKey = `${symbol}:${dayjs(date).format("YYYYMMDD")}`;
+
+        // Check cache first.
+        if (this.historicalPriceCache.has(cacheKey)) {
+            return this.historicalPriceCache.get(cacheKey);
+        }
+
+        // Deduplicate concurrent requests for the same key.
+        if (this.inFlightRequests.has(cacheKey)) {
+            return this.inFlightRequests.get(cacheKey);
+        }
+
+        const request = this.fetchHistoricalPrice(symbol, date, cacheKey, progress);
+        this.inFlightRequests.set(cacheKey, request);
+
+        try {
+            return await request;
+        } finally {
+            this.inFlightRequests.delete(cacheKey);
+        }
+    }
+
+    private async fetchHistoricalPrice(symbol: string, date: Date, cacheKey: string, progress?: any): Promise<number | null> {
 
         const period1 = dayjs(date).format("YYYY-MM-DD");
         const period2 = dayjs(date).add(1, "day").format("YYYY-MM-DD");
+
+        // Apply rate limiting before the actual Yahoo Finance call.
+        const rateLimitMs = parseInt(process.env.E2G_YAHOO_RATE_LIMIT_MS || "100", 10);
+        if (rateLimitMs > 0) {
+            const elapsed = Date.now() - this.lastYahooRequestTime;
+            if (elapsed < rateLimitMs) {
+                await new Promise(resolve => setTimeout(resolve, rateLimitMs - elapsed));
+            }
+        }
+        this.lastYahooRequestTime = Date.now();
 
         try {
             const result = await this.yahooFinance.historical(symbol, {
@@ -195,14 +239,38 @@ export class SecurityService {
             });
 
             if (result && result.length > 0 && result[0].close !== undefined) {
+                this.historicalPriceCache.set(cacheKey, result[0].close);
                 return result[0].close;
+            }
+
+            const noDataMsg = `[i] No historical data returned for ${symbol} on ${period1}`;
+            if (progress) {
+                progress.log(`${noDataMsg}\n`);
+            } else {
+                console.log(noDataMsg);
             }
 
             return null;
         }
         catch (err) {
+            const errorMsg = `[e] Error fetching historical price for ${symbol}: ${err instanceof Error ? err.message : String(err)}`;
+            if (progress) {
+                progress.log(`${errorMsg}\n`);
+            } else {
+                console.log(errorMsg);
+            }
             return null;
         }
+    }
+
+    /**
+     * Save all caches to disk (historical prices, ISIN symbols, symbols).
+     * Call once after processing is complete.
+     */
+    public async saveCache(): Promise<void> {
+        await cacache.put(cachePath, "historicalPriceCache", JSON.stringify(this.historicalPriceCache, mapReplacer));
+        await cacache.put(cachePath, "isinSymbolCache", JSON.stringify(this.isinSymbolCache, mapReplacer));
+        await cacache.put(cachePath, "symbolCache", JSON.stringify(this.symbolCache, mapReplacer));
     }
 
     /**
@@ -219,11 +287,11 @@ export class SecurityService {
     }
 
     /**
-     * Load the cache with ISIN and symbols.
+     * Load the cache with ISIN, symbols, and historical prices.
      *
-     * @returns The size of the loaded cache
+     * @returns The size of the loaded caches [isinSymbol, symbol, isinOverride, historicalPrice]
      */
-    public async loadCache(): Promise<[number, number, number]> {
+    public async loadCache(): Promise<[number, number, number, number]> {
 
         // Verify if there is data in the ISIN-Symbol cache. If so, restore to the local variable.
         const isinSymbolCacheExist = await cacache.get.info(cachePath, "isinSymbolCache");
@@ -241,13 +309,21 @@ export class SecurityService {
             this.symbolCache = cacheAsJson;
         }
 
+        // Verify if there is data in the historical price cache. If so, restore to the local variable.
+        const historicalPriceCacheExists = await cacache.get.info(cachePath, "historicalPriceCache");
+        if (historicalPriceCacheExists) {
+            const cache = await cacache.get(cachePath, "historicalPriceCache");
+            const cacheAsJson = JSON.parse(cache.data.toString(), mapReviver);
+            this.historicalPriceCache = cacheAsJson;
+        }
+
         // If a symbol override file exists, load it into cache.
         if (await existsSync(symbolOverrideFile)) {
             console.log("[i] Found symbol override file. Loading..");
             const overrides = readFileSync(symbolOverrideFile, "utf8").split("\n");
             for (let idx = 0; idx < overrides.length; idx++) {
                 const line = overrides[idx].split("=");
-                
+
                 // Sanitize input, skip what does not comply.
                 if (line.length !== 2 || line[0] === "" || line[1] === "") {
                     continue;
@@ -258,7 +334,7 @@ export class SecurityService {
         }
 
         // Return cache sizes.
-        return [this.isinSymbolCache.size, this.symbolCache.size, this.isinOverrideCache.size];
+        return [this.isinSymbolCache.size, this.symbolCache.size, this.isinOverrideCache.size, this.historicalPriceCache.size];
     }
 
     /**

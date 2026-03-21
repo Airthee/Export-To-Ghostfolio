@@ -52,7 +52,7 @@ async function createAndRunConverter(converterType: string, inputFilePath: strin
     const converterTypeLc = converterType.toLocaleLowerCase();
 
     // Determine convertor type.
-    const converter = await createConverter(converterTypeLc, securityService);
+    const { converter, securityService: svc } = await createConverter(converterTypeLc, securityService);
 
     // Map the file to a Ghostfolio import.
     converter.readAndProcessFile(inputFilePath, async (result: GhostfolioExport) => {
@@ -90,12 +90,17 @@ async function createAndRunConverter(converterType: string, inputFilePath: strin
             await tryAutomaticValidationAndImport(outputFileName);
         }
 
+        try {
+            await svc.saveCache();
+        } catch (e) {
+            console.log(`[e] Failed to save cache: ${e instanceof Error ? e.message : String(e)}`);
+        }
         completionCallback();
 
     }, (error) => errorCallback(error));
 }
 
-async function createConverter(converterType: string, securityService?: SecurityService): Promise<AbstractConverter> {
+async function createConverter(converterType: string, securityService?: SecurityService): Promise<{ converter: AbstractConverter, securityService: SecurityService }> {
 
     // If no security service is provided, create a new one.
     if (!securityService) {
@@ -103,7 +108,7 @@ async function createConverter(converterType: string, securityService?: Security
     }
 
     const cacheSize = await securityService.loadCache();
-    console.log(`[i] Restored ${cacheSize[0]} ISIN-symbol pairs and ${cacheSize[1]} symbols from cache..`);
+    console.log(`[i] Restored ${cacheSize[0]} ISIN-symbol pairs, ${cacheSize[1]} symbols, and ${cacheSize[3]} historical prices from cache..`);
 
     let converter: AbstractConverter;
 
@@ -244,7 +249,7 @@ async function createConverter(converterType: string, securityService?: Security
             throw new Error(`Unknown converter '${converterType}' provided`);
     }
 
-    return converter;
+    return { converter, securityService };
 }
 
 async function tryAutomaticValidationAndImport(outputFileName: string) {

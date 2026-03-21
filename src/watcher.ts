@@ -5,13 +5,16 @@ import * as cacache from "cacache";
 import * as matcher from "closest-match";
 import { createAndRunConverter } from "./converter";
 
+const watcherCachePath = process.env.E2G_CACHE_FOLDER || "/var/tmp/e2g-cache";
+
 // Check if the cache should be purged.
 if (Boolean(process.env.PURGE_CACHE)) {
 
     console.log("[i] Purging cache (PURGE_CACHE set to true)..");
     Promise.all([
-        cacache.rm("/var/tmp/e2g-cache", "isinSymbolCache"),
-        cacache.rm("/var/tmp/e2g-cache", "symbolCache")
+        cacache.rm(watcherCachePath, "isinSymbolCache"),
+        cacache.rm(watcherCachePath, "symbolCache"),
+        cacache.rm(watcherCachePath, "historicalPriceCache")
     ]).then(() => console.log("[i] Cache purged!"));
 }
 
